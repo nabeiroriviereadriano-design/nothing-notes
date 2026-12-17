@@ -11,15 +11,11 @@ import 'key_store.dart';
 import 'speke.dart';
 import 'sync_driver.dart';
 
-/// Port TCP de synchronisation et port UDP des annonces.
-const kDefaultSyncPort = 45893;
-const kDefaultDiscoveryPort = 45892;
-/// Version du protocole. 2 = Nothing Notes 3.x (pages, bases, tâches) :
-/// un appareil resté en 2.x ne conserve pas les nouveaux champs, la
-/// synchronisation avec lui est donc refusée tant qu'il n'est pas mis à jour.
-/// Version du protocole de synchronisation. 2 = Nothing Notes 3.x (pages,
-/// bases, tâches) : refuse les appareils 2.0, qui perdraient ces champs.
-const kProtocolVersion = 2;
+/// Version du protocole de synchronisation. 3 = Nothing Notes 3.3 (pages
+/// verrouillées, rappels, croquis, audio) ; 2 = 3.0–3.2. Les autres versions
+/// sont refusées pour qu'aucun appareil n'affiche ou ne modifie des champs
+/// qu'il ne comprend pas.
+const kProtocolVersion = 3;
 
 /// Échec d'une association par code.
 class PairingError implements Exception {

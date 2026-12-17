@@ -98,6 +98,13 @@ String exportTxt(Note n, [ExportContext? ctx]) {
         final name = blk.attachmentId == null ? null : ctx?.attachmentName?.call(blk.attachmentId!);
         b.writeln('[${blk.type == BlockType.image ? 'Image' : 'Fichier'} : ${name ?? 'pièce jointe'}]');
         break;
+      case BlockType.sketch:
+        b.writeln('[Croquis]');
+        break;
+      case BlockType.audio:
+        final name = blk.attachmentId == null ? null : ctx?.attachmentName?.call(blk.attachmentId!);
+        b.writeln('[Note audio : ${name ?? 'enregistrement'}${_dur(blk.duration)}]');
+        break;
       case BlockType.table:
         for (final r in blk.rows ?? const <List<String>>[]) {
           b.writeln(r.join('\t'));
@@ -216,6 +223,13 @@ String exportMarkdown(Note n, [ExportContext? ctx]) {
       case BlockType.file:
         final name = (blk.attachmentId == null ? null : ctx?.attachmentName?.call(blk.attachmentId!)) ?? 'pièce jointe';
         b.writeln(blk.type == BlockType.image ? '![$name]($name)' : '[$name]($name)');
+        break;
+      case BlockType.sketch:
+        b.writeln('![Croquis](data:image/svg+xml;base64,${base64Encode(utf8.encode(sketchToSvg(blk.strokes, blk.ratio)))})');
+        break;
+      case BlockType.audio:
+        final name = (blk.attachmentId == null ? null : ctx?.attachmentName?.call(blk.attachmentId!)) ?? 'enregistrement';
+        b.writeln('🎙 [$name]($name)${_dur(blk.duration)}');
         break;
       case BlockType.table:
         _mdTable(b, blk.rows ?? const <List<String>>[]);
@@ -352,6 +366,13 @@ String exportHtml(Note n, [ExportContext? ctx]) {
         final name = (blk.attachmentId == null ? null : ctx?.attachmentName?.call(blk.attachmentId!)) ?? 'fichier';
         b.writeln('<p class="att">📎 ${_esc.convert(name)}</p>');
         break;
+      case BlockType.sketch:
+        b.writeln('<figure>${sketchToSvg(blk.strokes, blk.ratio)}</figure>');
+        break;
+      case BlockType.audio:
+        final name = (blk.attachmentId == null ? null : ctx?.attachmentName?.call(blk.attachmentId!)) ?? 'enregistrement';
+        b.writeln('<p class="att">🎙 ${_esc.convert(name)}${_esc.convert(_dur(blk.duration))}</p>');
+        break;
       case BlockType.table:
         b.writeln('<table>');
         final rows = blk.rows ?? const <List<String>>[];
@@ -427,4 +448,30 @@ $b
 </main></body>
 </html>
 ''';
+}
+
+/// Croquis → SVG (export HTML et Markdown). La couleur « ink » est noire.
+String sketchToSvg(List<Map<String, dynamic>> strokes, double ratio, {double width = 800}) {
+  List<double> pts(Map<String, dynamic> s) => ((s['p'] as List?) ?? const []).map((e) => e is num ? e.toDouble() : 0.0).toList();
+  final h = width * ratio;
+  final b = StringBuffer('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width.toInt()} ${h.toStringAsFixed(1)}" '
+      'width="100%" style="max-width:${width.toInt()}px;border:1px solid #ddd;border-radius:12px;background:#fff">');
+  for (final s in strokes) {
+    final p = pts(s);
+    if (p.length < 2) continue;
+    final col = s['c'] == 'red' ? '#E60012' : (s['c'] == 'gray' ? '#858585' : '#080808');
+    final w = ((s['w'] as num?)?.toDouble() ?? 3) * width / 400;
+    final xy = [for (var i = 0; i + 1 < p.length; i += 2) '${(p[i] * width).toStringAsFixed(1)},${(p[i + 1] * h).toStringAsFixed(1)}'];
+    if (xy.length == 1) xy.add(xy.first);
+    b.write('<polyline points="${xy.join(' ')}" fill="none" stroke="$col" stroke-width="${w.toStringAsFixed(1)}" '
+        'stroke-linecap="round" stroke-linejoin="round"/>');
+  }
+  b.write('</svg>');
+  return b.toString();
+}
+
+String _dur(Duration d) {
+  if (d.inMilliseconds <= 0) return '';
+  final m = d.inMinutes, sec = d.inSeconds % 60;
+  return ' ($m:${sec.toString().padLeft(2, '0')})';
 }

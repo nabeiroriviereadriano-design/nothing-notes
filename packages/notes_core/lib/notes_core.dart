@@ -11,6 +11,7 @@ export 'src/lan/discovery.dart' show Discovery, SeenDevice, localIPv4Addresses, 
 export 'src/lan/key_store.dart';
 export 'src/lan/lan_node.dart';
 export 'src/local_store.dart';
+export 'src/lock.dart';
 export 'src/markdown_import.dart';
 export 'src/merge.dart';
 export 'src/models.dart';

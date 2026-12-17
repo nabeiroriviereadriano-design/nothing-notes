@@ -7,17 +7,19 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 /**
+ * (FlutterFragmentActivity : exigée pour l'empreinte / le visage, local_auth.)
+ *
  * Nothing Notes : reçoit le texte ou le fichier Markdown partagé depuis une
  * autre application (« Partager → Nothing Notes ») et permet de partager une
  * note vers une autre application. Aucune donnée n'est envoyée ailleurs que
  * vers l'application choisie par l'utilisateur.
  */
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private var pending: Map<String, String?>? = null
     private var channel: MethodChannel? = null
 

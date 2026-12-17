@@ -1,5 +1,26 @@
 # Journal des versions
 
+## 3.3.0
+
+- **Rappels.** Sur une tâche suivie : *Rappel → Me le rappeler…* (date et
+  heure). La notification arrive à l'heure, même application fermée, sur Android
+  et Windows. Toucher la notification ouvre la page. Désactivable dans les
+  paramètres.
+- **Pages verrouillées.** *⋮ → Verrouiller la page…* : le titre et le contenu
+  sont chiffrés (AES-256-GCM, clé dérivée de votre code) et l'ancien historique
+  en clair est effacé. Ouverture par code, ou par empreinte / visage /
+  Windows Hello si vous l'activez. Les pages se referment quand l'application
+  passe en arrière-plan. Le même code s'utilise sur tous vos appareils.
+- **Croquis.** Bloc *Croquis* (menu `/`) : dessin au doigt, à la souris ou au
+  stylet. Trois couleurs, trois épaisseurs, gomme, annuler / rétablir.
+  *Annoter l'image* dessine par-dessus une photo. Les croquis sont exportés en
+  PDF, en HTML et en Markdown.
+- **Notes audio et dictée.** Bloc *Note audio* : enregistrez un mémo, réécoutez-le
+  dans la page, il se synchronise comme une pièce jointe. *Dictée* (bouton micro
+  ou menu `/`) : vous parlez, le texte s'écrit.
+- La synchronisation passe en version 3 : mettez à jour tous vos appareils (la
+  mise à jour intégrée le propose).
+
 ## 3.2.0
 
 - **Liens cliquables.** Au doigt, toucher un lien l'ouvre : adresse web dans le

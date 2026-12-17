@@ -68,6 +68,13 @@ class BlockType {
   /// Bloc repliable : `text` = résumé toujours visible, `body` = contenu repliable.
   static const toggle = 'toggle';
 
+  /// Croquis à main levée : traits dans `extra['strokes']`, rapport hauteur/largeur
+  /// dans `extra['ratio']`, image de fond facultative (pièce jointe) dans `extra['bg']`.
+  static const sketch = 'sketch';
+
+  /// Note audio : pièce jointe `attachment_id`, durée dans `extra['duration_ms']`.
+  static const audio = 'audio';
+
   /// Blocs édités comme une simple zone de texte.
   static const textual = {paragraph, heading1, heading2, heading3, quote, bullet, numbered, todo, code};
 }
@@ -89,7 +96,14 @@ class TaskStatus {
 /// Informations de suivi d'une case à cocher transformée en tâche.
 /// Stockées dans le bloc lui-même (champ `task`) : rien n'est dupliqué.
 class TaskInfo {
-  TaskInfo({this.status = TaskStatus.todo, this.due, this.priority = 0});
+  TaskInfo({this.status = TaskStatus.todo, this.due, this.priority = 0, this.remind, Map<String, dynamic>? extra})
+      : extra = extra ?? {};
+
+  /// Rappel (date et heure locales, à la minute), facultatif.
+  DateTime? remind;
+
+  /// Champs d'une version future, conservés.
+  final Map<String, dynamic> extra;
 
   String status;
 
@@ -103,13 +117,33 @@ class TaskInfo {
         status: TaskStatus.all.contains(j['status']) ? j['status'] as String : TaskStatus.todo,
         due: parseDay(j['due']),
         priority: asInt(j['priority']).clamp(0, 3),
+        remind: parseLocalMinute(j['remind']),
+        extra: {
+          for (final e in j.entries)
+            if (!const {'status', 'due', 'priority', 'remind'}.contains(e.key)) e.key: jsonClone(e.value)
+        },
       );
 
   Map<String, dynamic> toJson() => {
+        ...jsonClone(extra),
         'status': status,
         if (due != null) 'due': formatDay(due!),
         if (priority > 0) 'priority': priority,
+        if (remind != null) 'remind': formatLocalMinute(remind!),
       };
+}
+
+/// Date et heure locales à la minute : AAAA-MM-JJTHH:MM (même heure affichée
+/// sur tous les appareils, quel que soit leur fuseau).
+String formatLocalMinute(DateTime d) =>
+    '${formatDay(d)}T${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
+DateTime? parseLocalMinute(Object? v) {
+  if (v == null) return null;
+  final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})').firstMatch(v.toString());
+  if (m == null) return null;
+  return DateTime(int.parse(m.group(1)!), int.parse(m.group(2)!), int.parse(m.group(3)!), int.parse(m.group(4)!),
+      int.parse(m.group(5)!));
 }
 
 /// Jour au format AAAA-MM-JJ.
@@ -165,6 +199,27 @@ class Block {
   }
 
   set task(TaskInfo? t) => t == null ? extra.remove('task') : extra['task'] = t.toJson();
+
+  /// Croquis : traits (liste de {c: couleur, w: épaisseur, p: [x, y, …]} en
+  /// coordonnées 0–1), rapport hauteur/largeur, image de fond.
+  List<Map<String, dynamic>> get strokes => ((extra['strokes'] as List?) ?? const [])
+      .whereType<Map>()
+      .map((m) => Map<String, dynamic>.from(m))
+      .toList();
+  set strokes(List<Map<String, dynamic>> v) => extra['strokes'] = v;
+  double get ratio {
+    final r = extra['ratio'];
+    final d = r is num ? r.toDouble() : double.tryParse('$r') ?? 0.6;
+    return d.isFinite && d > 0.1 && d < 5 ? d : 0.6;
+  }
+
+  set ratio(double v) => extra['ratio'] = double.parse(v.toStringAsFixed(4));
+  String? get sketchBackground => extra['bg']?.toString();
+  set sketchBackground(String? id) => id == null ? extra.remove('bg') : extra['bg'] = id;
+
+  /// Durée d'une note audio.
+  Duration get duration => Duration(milliseconds: asInt(extra['duration_ms']));
+  set duration(Duration d) => extra['duration_ms'] = d.inMilliseconds;
 
   factory Block.fromJson(Map<String, dynamic> j) => Block(
         id: (j['id'] ?? newId()).toString(),
@@ -302,6 +357,7 @@ class Note {
     Map<String, dynamic>? props,
     this.db,
     this.templateFor,
+    this.locked,
     Map<String, dynamic>? extra,
     Map<String, dynamic>? contentExtra,
     this.dirty = false,
@@ -316,7 +372,7 @@ class Note {
 
   static const known = {
     'id', 'title', 'content', 'folder_id', 'tags', 'favorite', 'archived', 'trashed_at', 'purged', //
-    'created_at', 'updated_at', 'device_id', 'parent_id', 'kind', 'icon', 'props', 'db', 'template_for',
+    'created_at', 'updated_at', 'device_id', 'parent_id', 'kind', 'icon', 'props', 'db', 'template_for', 'locked',
   };
 
   final String id;
@@ -350,6 +406,19 @@ class Note {
 
   /// Pour un modèle d'entrée : identifiant de la base de données visée.
   String? templateFor;
+
+  /// Page verrouillée : titre et contenu chiffrés (enveloppe, voir lock.dart).
+  /// Dans la ligne enregistrée, `title` et `content` restent alors vides.
+  Map<String, dynamic>? locked;
+
+  /// Page verrouillée dont le titre et le contenu ont été déchiffrés en mémoire
+  /// (jamais enregistré tel quel : le dépôt rechiffre à l'enregistrement).
+  bool unlocked = false;
+
+  bool get isLocked => locked != null;
+
+  /// Verrouillée et pas déchiffrée : contenu inaccessible.
+  bool get sealed => locked != null && !unlocked;
 
   /// Champs d'une version future, conservés tels quels.
   final Map<String, dynamic> extra;
@@ -387,6 +456,7 @@ class Note {
         props: r['props'] is Map ? Map<String, dynamic>.from(jsonClone(r['props']) as Map) : null,
         db: r['db'] is Map ? Map<String, dynamic>.from(jsonClone(r['db']) as Map) : null,
         templateFor: r['template_for']?.toString(),
+        locked: r['locked'] is Map ? Map<String, dynamic>.from(jsonClone(r['locked']) as Map) : null,
         extra: _extraOf(r, known),
         contentExtra: r['content'] is Map ? _extraOf(Map<String, dynamic>.from(r['content'] as Map), const {'blocks'}) : null,
         dirty: dirty,
@@ -415,6 +485,7 @@ class Note {
         if (props.isNotEmpty) 'props': jsonClone(props),
         if (db != null) 'db': jsonClone(db),
         if (templateFor != null) 'template_for': templateFor,
+        if (locked != null) 'locked': jsonClone(locked),
       };
 
   Note copy() => Note.fromRow(jsonClone(toRow()), dirty: dirty, conflict: conflictRow);

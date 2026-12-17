@@ -37,6 +37,9 @@ class TaskChips extends StatelessWidget {
             color: overdue ? redText(context) : nn.mid,
             border: overdue ? NColors.red : nn.line),
       if (info.priority > 0) PriorityBadge(info.priority),
+      if (info.remind != null && info.status != TaskStatus.done)
+        _chip(context, '${dayLabel(info.remind!)} ${info.remind!.hour.toString().padLeft(2, '0')}:${info.remind!.minute.toString().padLeft(2, '0')}',
+            icon: Icons.notifications_active_outlined, color: nn.fg, border: nn.line),
     ];
     return InkWell(
       borderRadius: BorderRadius.circular(999),
@@ -79,10 +82,13 @@ class _TaskSheetState extends State<_TaskSheet> {
     if (b == null) return const SizedBox(height: 80, child: Center(child: Text('Tâche introuvable')));
     final t = b.task ?? TaskInfo(status: b.checked ? TaskStatus.done : TaskStatus.todo);
     final repo = widget.repo;
-    void upd({String? status, DateTime? due, bool clearDue = false, int? priority}) {
-      repo.updateTask(widget.noteId, widget.blockId, status: status, due: due, clearDue: clearDue, priority: priority);
+    void upd({String? status, DateTime? due, bool clearDue = false, int? priority, DateTime? remind, bool clearRemind = false}) {
+      repo.updateTask(widget.noteId, widget.blockId,
+          status: status, due: due, clearDue: clearDue, priority: priority, remind: remind, clearRemind: clearRemind);
       setState(() {});
     }
+
+    String hm(DateTime d) => '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
     return ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 18, 20, 20), children: [
       Text(stripInlineMarkers(b.text).isEmpty ? 'Tâche' : stripInlineMarkers(b.text),
@@ -110,6 +116,35 @@ class _TaskSheetState extends State<_TaskSheet> {
           },
         ),
         if (t.due != null) TextButton(onPressed: () => upd(clearDue: true), child: const Text('Sans échéance')),
+      ]),
+      const SectionLabel('Rappel'),
+      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        OutlinedButton.icon(
+          key: const ValueKey('task-remind'),
+          icon: const Icon(Icons.notifications_active_outlined, size: 18),
+          label: Text(t.remind == null ? 'Me le rappeler…' : '${dayLabel(t.remind!)} à ${hm(t.remind!)}'),
+          onPressed: () async {
+            final now = DateTime.now();
+            final base = t.remind ?? (t.due != null ? DateTime(t.due!.year, t.due!.month, t.due!.day, 9) : now.add(const Duration(hours: 1)));
+            final d = await showDatePicker(
+              context: context,
+              initialDate: base.isBefore(now) ? now : base,
+              firstDate: DateTime(now.year, now.month, now.day),
+              lastDate: DateTime(now.year + 10),
+            );
+            if (d == null || !context.mounted) return;
+            final tm = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(base));
+            if (tm == null || !context.mounted) return;
+            final at = DateTime(d.year, d.month, d.day, tm.hour, tm.minute);
+            if (!at.isAfter(DateTime.now())) {
+              toast(context, 'Choisissez un moment à venir');
+              return;
+            }
+            await AppScope.read(context).ensureReminderPermission();
+            upd(remind: at);
+          },
+        ),
+        if (t.remind != null) TextButton(onPressed: () => upd(clearRemind: true), child: const Text('Sans rappel')),
       ]),
       const SectionLabel('Priorité'),
       Wrap(spacing: 8, runSpacing: 8, children: [

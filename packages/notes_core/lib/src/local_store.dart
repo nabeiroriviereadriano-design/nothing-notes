@@ -623,6 +623,9 @@ class LocalStore {
     ''', [noteId, noteId]);
   }
 
+  /// Efface l'historique d'une note (verrouillage : rien ne doit rester en clair).
+  void clearHistory(String noteId) => _db.execute('DELETE FROM history WHERE note_id = ?', [noteId]);
+
   /// Versions précédentes d'une note, de la plus récente à la plus ancienne.
   List<Map<String, dynamic>> history(String noteId) => _db
       .select('SELECT * FROM history WHERE note_id = ? ORDER BY hid DESC', [noteId])

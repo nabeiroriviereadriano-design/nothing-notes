@@ -253,7 +253,9 @@ class _NoteCardState extends State<NoteCard> {
     final nn = context.nn;
     final sel = widget.selected;
     final tagNames = n.tags.map((t) => widget.tags[t]?.name).whereType<String>().toList();
-    final subtitle = tagNames.isNotEmpty && n.preview.isEmpty ? tagNames.join(' · ') : n.preview;
+    final subtitle = n.sealed
+        ? 'Contenu chiffré'
+        : (tagNames.isNotEmpty && n.preview.isEmpty ? tagNames.join(' · ') : n.preview);
     final fg = nn.fg;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -288,14 +290,14 @@ class _NoteCardState extends State<NoteCard> {
                         padding: const EdgeInsets.only(top: 2, right: 14),
                         child: n.icon != null || n.isDatabase || n.isTemplate
                             ? PageIcon(note: n, size: 24, color: fg)
-                            : Icon(noteIcon(n), size: 26, color: fg),
+                            : Icon(n.isLocked ? Icons.lock_outline_rounded : noteIcon(n), size: 26, color: fg),
                       ),
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Row(children: [
                             Expanded(
                               child: Text(
-                                n.title.trim().isEmpty ? 'Sans titre' : n.title.trim(),
+                                n.sealed ? 'Page verrouillée' : (n.title.trim().isEmpty ? 'Sans titre' : n.title.trim()),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: n.title.trim().isEmpty ? nn.mid : fg),

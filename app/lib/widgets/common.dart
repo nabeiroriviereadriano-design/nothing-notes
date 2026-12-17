@@ -237,8 +237,10 @@ Future<bool> confirm(BuildContext context,
 }
 
 Future<String?> promptText(BuildContext context,
-    {required String title, String initial = '', String hint = '', String ok = 'Valider'}) {
+    {required String title, String initial = '', String hint = '', String ok = 'Valider', bool obscure = false}) {
   final ctl = TextEditingController(text: initial);
+  // Un code (obscure) est rendu tel quel : les espaces en font partie.
+  String value(String v) => obscure ? v : v.trim();
   return showDialog<String>(
     context: context,
     builder: (c) => AlertDialog(
@@ -246,12 +248,13 @@ Future<String?> promptText(BuildContext context,
       content: TextField(
         controller: ctl,
         autofocus: true,
+        obscureText: obscure,
         decoration: InputDecoration(hintText: hint),
-        onSubmitted: (v) => Navigator.pop(c, v.trim()),
+        onSubmitted: (v) => Navigator.pop(c, value(v)),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c), child: const Text('Annuler')),
-        FilledButton(onPressed: () => Navigator.pop(c, ctl.text.trim()), child: Text(ok)),
+        FilledButton(onPressed: () => Navigator.pop(c, value(ctl.text)), child: Text(ok)),
       ],
     ),
   );

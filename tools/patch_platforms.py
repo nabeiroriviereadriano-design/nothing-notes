@@ -41,6 +41,25 @@ def manifest(s):
     # Mise à jour intégrée : installer l'APK téléchargé (l'utilisateur confirme).
     if "REQUEST_INSTALL_PACKAGES" not in s:
         s = s.replace("<application", '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <application', 1)
+    # 3.3 : rappels (notifications programmées), micro (notes audio, dictée),
+    # empreinte / visage (pages verrouillées).
+    for perm in ("POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED", "RECORD_AUDIO", "USE_BIOMETRIC"):
+        if f"android.permission.{perm}" not in s:
+            s = s.replace("<application", f'<uses-permission android:name="android.permission.{perm}"/>\n    <application', 1)
+    if "android.speech.RecognitionService" not in s:
+        s = s.replace("<queries>", '<queries>\n        <intent>\n            <action android:name="android.speech.RecognitionService"/>\n        </intent>', 1)
+    if "ScheduledNotificationReceiver" not in s:
+        receivers = ('        <receiver android:exported="false" '
+                     'android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/>\n'
+                     '        <receiver android:exported="false" '
+                     'android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">\n'
+                     '            <intent-filter>\n'
+                     '                <action android:name="android.intent.action.BOOT_COMPLETED"/>\n'
+                     '                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>\n'
+                     '                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>\n'
+                     '            </intent-filter>\n'
+                     '        </receiver>\n')
+        s = s.replace("    </application>", receivers + "    </application>", 1)
     if "androidx.core.content.FileProvider" not in s:
         provider = ('        <provider\n'
                     '            android:name="androidx.core.content.FileProvider"\n'
@@ -67,6 +86,17 @@ xml.mkdir(parents=True, exist_ok=True)
 # androidx.core (FileProvider) pour la mise à jour intégrée.
 kts = app / "android/app/build.gradle.kts"
 groovy = app / "android/app/build.gradle"
+# Notifications programmées : « desugaring » des API Java récentes (exigé par flutter_local_notifications).
+if kts.exists() and "isCoreLibraryDesugaringEnabled" not in kts.read_text(encoding="utf-8"):
+    t = kts.read_text(encoding="utf-8")
+    t = t.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
+    t += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+    kts.write_text(t, encoding="utf-8")
+elif groovy.exists() and "coreLibraryDesugaringEnabled" not in groovy.read_text(encoding="utf-8"):
+    t = groovy.read_text(encoding="utf-8")
+    t = t.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true", 1)
+    t += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
+    groovy.write_text(t, encoding="utf-8")
 if kts.exists() and "androidx.core:core" not in kts.read_text(encoding="utf-8"):
     kts.write_text(kts.read_text(encoding="utf-8") + '\ndependencies {\n    implementation("androidx.core:core:1.13.1")\n}\n', encoding="utf-8")
 elif groovy.exists() and "androidx.core:core" not in groovy.read_text(encoding="utf-8"):

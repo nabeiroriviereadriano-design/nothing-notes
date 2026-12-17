@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:path/path.dart' as p;
 
 import 'local_store.dart';
+import 'lock.dart';
 import 'merge.dart';
 import 'models.dart';
 
@@ -30,6 +31,9 @@ class NotesRepository {
   final LocalStore store;
   final String filesDir;
 
+  /// Coffre des pages verrouillées (clés en mémoire tant qu'il est ouvert).
+  final LockVault vault = LockVault();
+
   String get deviceId => store.deviceId;
   Stream<EntityType> get changes => store.changes;
 
@@ -41,6 +45,7 @@ class NotesRepository {
         .all(EntityType.notes)
         .map((r) => Note.fromRow(r.data, dirty: unsynced.contains(r.id), conflict: r.conflictRow))
         .where((n) => !n.purged)
+        .map(_decode)
         .toList();
   }
 
@@ -48,7 +53,122 @@ class NotesRepository {
     final r = store.get(EntityType.notes, id);
     if (r == null) return null;
     final n = Note.fromRow(r.data, dirty: store.isUnsynced(EntityType.notes, id), conflict: r.conflictRow);
-    return n.purged ? null : n;
+    return n.purged ? null : _decode(n);
+  }
+
+  // ---------------------------------------------------------------- pages verrouillées
+  final Map<String, (String, Map<String, dynamic>)> _openCache = {};
+
+  /// Déchiffre en mémoire une page verrouillée si le coffre est ouvert.
+  Note _decode(Note n) {
+    final env = n.locked;
+    if (env == null || env.isEmpty) return n;
+    final ct = env['ct']?.toString() ?? '';
+    Map<String, dynamic>? payload;
+    final cached = _openCache[n.id];
+    if (cached != null && cached.$1 == ct && vault.canOpen(env)) {
+      payload = cached.$2;
+    } else {
+      payload = vault.tryOpen(env);
+      if (payload != null) _openCache[n.id] = (ct, payload);
+    }
+    if (payload == null) return n;
+    // Texte écrit en clair par un appareil pas à jour : gardé, ajouté à la fin.
+    final leftoverTitle = n.title;
+    final leftover = n.blocks.where((b) => !(b.type == BlockType.paragraph && b.text.isEmpty)).toList();
+    final content = payload['content'];
+    n.title = (payload['title'] ?? '').toString();
+    if (n.title.isEmpty && leftoverTitle.isNotEmpty) n.title = leftoverTitle;
+    n.blocks = [...blocksFromContent(content), if (leftover.isNotEmpty) ...[Block(type: BlockType.divider), ...leftover]];
+    n.contentExtra
+      ..clear()
+      ..addAll(content is Map ? {for (final e in content.entries) if (e.key != 'blocks') e.key.toString(): e.value} : {});
+    n.unlocked = true;
+    return n;
+  }
+
+  /// Ligne telle que l'interface la voit : déchiffrée si la page est
+  /// verrouillée et le coffre ouvert (l'enveloppe reste dans `locked`).
+  Map<String, dynamic> plainRow(Map<String, dynamic> row) => _decode(Note.fromRow(row)).toRow();
+
+  /// Ouvre le coffre avec le code (vérifié sur les pages déjà verrouillées).
+  Future<void> openVault(String code) async {
+    var salt = store.getMeta('lock_salt');
+    if (salt == null) {
+      salt = base64Encode(randomBytes(16));
+      store.setMeta('lock_salt', salt);
+    }
+    _openCache.clear();
+    await vault.open(code, ownSalt: base64Decode(salt), envelopes: lockedEnvelopes());
+  }
+
+  void closeVault() {
+    _openCache.clear();
+    vault.lock();
+  }
+
+  /// Enveloppes de toutes les pages verrouillées (pour vérifier le code).
+  List<Map<String, dynamic>> lockedEnvelopes() => [
+        for (final r in store.all(EntityType.notes))
+          if (r.data['locked'] is Map && (r.data['locked'] as Map).isNotEmpty && !asBool(r.data['purged']))
+            Map<String, dynamic>.from(r.data['locked'] as Map)
+      ];
+
+  /// Y a-t-il au moins une page verrouillée ?
+  bool get hasLockedPages => lockedEnvelopes().isNotEmpty;
+
+  /// Pages verrouillées avec un autre code (ou reçues depuis l'ouverture) :
+  /// prépare leur clé si le code ouvert les déchiffre.
+  Future<bool> refreshVault() async {
+    var changed = false;
+    for (final e in lockedEnvelopes()) {
+      if (!vault.canOpen(e) && await vault.addSalt(e)) changed = true;
+    }
+    return changed;
+  }
+
+  /// Verrouille la page : titre et contenu chiffrés, historique en clair effacé.
+  void lockPage(String id) {
+    if (!vault.isOpen) throw LockError('Déverrouillez d\'abord avec votre code.');
+    final n = note(id);
+    if (n == null || n.isLocked) return;
+    n
+      ..locked = {}
+      ..unlocked = true;
+    store.transaction(() {
+      saveNote(n, reason: 'lock');
+      store.clearHistory(id);
+    });
+  }
+
+  /// Retire le verrou : la page est de nouveau enregistrée en clair.
+  void unlockPage(String id) {
+    final n = note(id);
+    if (n == null || !n.isLocked) return;
+    if (!n.unlocked) throw LockError('Déverrouillez d\'abord avec votre code.');
+    n
+      ..locked = null
+      ..unlocked = false;
+    saveNote(n, reason: 'unlock');
+  }
+
+  /// Change le code : toutes les pages qu'il ouvre sont rechiffrées.
+  Future<int> changeLockCode(String oldCode, String newCode) async {
+    await openVault(oldCode);
+    final pages = allNotes().where((n) => n.isLocked && n.unlocked).toList();
+    final sealed = allNotes().where((n) => n.sealed).length;
+    if (sealed > 0) throw LockError('$sealed page(s) verrouillée(s) avec un autre code : ouvrez-les d\'abord.');
+    final fresh = base64Encode(randomBytes(16));
+    store.setMeta('lock_salt', fresh);
+    _openCache.clear();
+    await vault.open(newCode, ownSalt: base64Decode(fresh));
+    store.transaction(() {
+      for (final n in pages) {
+        n.locked = {};
+        saveNote(n, reason: 'lock');
+      }
+    });
+    return pages.length;
   }
 
   Note createNote({
@@ -85,8 +205,34 @@ class NotesRepository {
   /// aux appareils associés. Retourne `false` si rien n'a changé.
   bool saveNote(Note n, {bool touch = true, String reason = 'edit'}) {
     final cur = store.get(EntityType.notes, n.id);
+    if (cur != null && cur.data['locked'] is Map && (cur.data['locked'] as Map).isNotEmpty && n.locked == null && reason != 'unlock') {
+      // Objet périmé (page verrouillée entre-temps) : on ne l'enregistre
+      // jamais en clair. On le rechiffre si le coffre est ouvert.
+      if (!vault.isOpen) throw LockError('Page verrouillée : ouvrez-la avec votre code pour la modifier.');
+      n
+        ..locked = Map<String, dynamic>.from(cur.data['locked'] as Map)
+        ..unlocked = true;
+    }
     final row = n.toRow();
-    if (cur != null) {
+    if (n.locked != null && n.unlocked) {
+      // Page verrouillée ouverte : on compare en clair, puis on rechiffre.
+      if (cur != null && n.locked!.isNotEmpty) {
+        final before = _decode(Note.fromRow(cur.data));
+        if (before.unlocked) {
+          const meta = {'updated_at', 'device_id', 'created_at', 'locked'};
+          final a = before.toRow(), b = n.toRow();
+          if ({...a.keys, ...b.keys}.where((k) => !meta.contains(k)).every((k) => jsonEq(a[k], b[k]))) return false;
+        }
+      }
+      final payload = {'title': n.title, 'content': jsonClone(row['content'])};
+      final env = vault.seal(payload);
+      row
+        ..['title'] = ''
+        ..['content'] = {'blocks': []}
+        ..['locked'] = env;
+      n.locked = env;
+      _openCache[n.id] = (env['ct'].toString(), payload);
+    } else if (cur != null) {
       // Rien à enregistrer si seul l'horodatage différerait.
       const meta = {'updated_at', 'device_id', 'created_at'};
       final keys = {...row.keys, ...cur.data.keys}.where((k) => !meta.contains(k));
@@ -150,6 +296,13 @@ class NotesRepository {
     final src = note(id)!;
     late Note copy;
     store.transaction(() {
+      if (src.sealed) {
+        // Page verrouillée fermée : on copie l'enveloppe chiffrée telle quelle.
+        copy = createNote(folderId: src.folderId, tags: [...src.tags], parentId: parentId ?? (keepParent ? src.parentId : null), blocks: []);
+        copy.locked = jsonClone(src.locked);
+        saveNote(copy);
+        return;
+      }
       copy = createNote(
         title: '${src.title}$suffix',
         blocks: _copyBlocks(src.blocks),
@@ -162,6 +315,13 @@ class NotesRepository {
         db: src.db == null ? null : jsonClone(src.db),
         templateFor: src.templateFor,
       );
+      if (src.isLocked) {
+        // La copie d'une page verrouillée reste verrouillée.
+        copy
+          ..locked = {}
+          ..unlocked = true;
+        saveNote(copy);
+      }
       for (final c in childrenOf(id)) {
         duplicateNote(c.id, suffix: '', parentId: copy.id);
       }

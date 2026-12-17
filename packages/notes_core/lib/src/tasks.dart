@@ -78,7 +78,7 @@ extension TasksX on NotesRepository {
 
   /// Met à jour le suivi. La case est cochée si et seulement si la tâche est terminée.
   void updateTask(String noteId, String blockId,
-          {String? status, DateTime? due, bool clearDue = false, int? priority}) =>
+          {String? status, DateTime? due, bool clearDue = false, int? priority, DateTime? remind, bool clearRemind = false}) =>
       updateBlock(noteId, blockId, (b) {
         final t = b.task ?? TaskInfo(status: b.checked ? TaskStatus.done : TaskStatus.todo);
         if (status != null) t.status = status;
@@ -88,6 +88,11 @@ extension TasksX on NotesRepository {
           t.due = due;
         }
         if (priority != null) t.priority = priority.clamp(0, 3);
+        if (clearRemind) {
+          t.remind = null;
+        } else if (remind != null) {
+          t.remind = DateTime(remind.year, remind.month, remind.day, remind.hour, remind.minute);
+        }
         b.task = t;
         b.checked = t.status == TaskStatus.done;
       });

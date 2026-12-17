@@ -15,14 +15,17 @@ import '../state/app_controller.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/lock_ui.dart';
 import '../widgets/pages_ui.dart';
 import '../widgets/tasks_pane.dart';
+import 'audio.dart';
 import 'inline_controller.dart';
+import 'sketch.dart';
 
 const _listTypes = {BlockType.bullet, BlockType.numbered, BlockType.todo};
 
 /// Champs de pure gestion, ignorés pour savoir si la note a changé.
-const _metaFields = {'updated_at', 'device_id', 'created_at'};
+const _metaFields = {'updated_at', 'device_id', 'created_at', 'locked'};
 
 /// Vrai si les deux lignes ont le même contenu (TOUS les champs, y compris
 /// ceux des versions futures, sauf les horodatages).
@@ -86,7 +89,7 @@ class NoteEditorState extends State<NoteEditor> {
   final _redo = <Map<String, dynamic>>[];
   DateTime _lastSnapshot = DateTime.fromMillisecondsSinceEpoch(0);
 
-  bool get _readOnly => note?.trashed ?? true;
+  bool get _readOnly => note == null || note!.trashed || note!.sealed;
 
   @override
   void initState() {
@@ -108,12 +111,21 @@ class NoteEditorState extends State<NoteEditor> {
     final r = AppScope.read(context).repo!;
     if (note == null) {
       repo = r;
+      _vaultGen = r.vault.generation;
       _load();
       _sub = repo.changes.listen((t) {
         if (t == EntityType.notes) _onStoreChange();
       });
+    } else if (_vaultGen != r.vault.generation) {
+      // Coffre ouvert ou refermé : on recharge la page (claire ou masquée).
+      _vaultGen = r.vault.generation;
+      _saveTimer?.cancel();
+      _saveTimer = null;
+      _load();
     }
   }
+
+  int? _vaultGen;
 
   @override
   void didUpdateWidget(NoteEditor old) {
@@ -233,7 +245,19 @@ class NoteEditorState extends State<NoteEditor> {
     if (!mounted || note == null) return;
     final rec = repo.store.get(EntityType.notes, widget.noteId);
     if (rec == null) return;
-    final storeRow = rec.data;
+    // Page verrouillée ouverte : on compare et on applique la version déchiffrée.
+    final storeRow = repo.plainRow(rec.data);
+    // État du verrou toujours repris du stockage (verrouillée/déverrouillée ailleurs).
+    final lockedNow = storeRow['locked'] is Map ? Map<String, dynamic>.from(storeRow['locked'] as Map) : null;
+    final wasSealed = note!.sealed;
+    note!.locked = lockedNow;
+    note!.unlocked = lockedNow != null && (repo.note(widget.noteId)?.unlocked ?? false);
+    if (note!.sealed != wasSealed) {
+      _saveTimer?.cancel();
+      _saveTimer = null;
+      _load();
+      return;
+    }
     final hadConflict = note!.hasConflict;
     note!.conflictRow = rec.conflictRow;
     note!.dirty = repo.store.isUnsynced(EntityType.notes, widget.noteId);
@@ -320,7 +344,9 @@ class NoteEditorState extends State<NoteEditor> {
       ..icon = fresh.icon
       ..props = fresh.props
       ..db = fresh.db
-      ..templateFor = fresh.templateFor;
+      ..templateFor = fresh.templateFor
+      ..locked = fresh.locked;
+    note!.unlocked = fresh.locked != null && (repo.note(note!.id)?.unlocked ?? false);
     note!.extra
       ..clear()
       ..addAll(fresh.extra);
@@ -357,6 +383,8 @@ class NoteEditorState extends State<NoteEditor> {
     final n = note;
     if (n == null || _readOnly) return;
     if (repo.store.isClosed) return;
+    // Page verrouillée fermée : rien à enregistrer (et rien ne doit l'être en clair).
+    if (n.sealed || (n.unlocked && !repo.vault.isOpen)) return;
     _collect();
     repo.saveNote(n);
     _lastSaved = n.toRow();
@@ -552,6 +580,18 @@ class NoteEditorState extends State<NoteEditor> {
         await addAttachment(image: true);
       case BlockType.file:
         await addAttachment(image: false);
+      case BlockType.sketch:
+        final i = emptyPara ? _blocks.indexOf(cur) : _insertIndex;
+        final r = await _openSketch(const [], 0.6, null);
+        if (r == null || !mounted) return;
+        if (emptyPara && _blocks.contains(cur)) _removeAt(_blocks.indexOf(cur), focusPrevious: false);
+        _insertBlock(i.clamp(0, _blocks.length), Block(type: BlockType.sketch)
+          ..strokes = r.strokes
+          ..ratio = r.ratio);
+      case BlockType.audio:
+        await recordAudioBlock();
+      case 'dictate':
+        await dictateInto();
       case BlockType.divider:
         if (emptyPara) {
           final i = _blocks.indexOf(cur);
@@ -862,6 +902,89 @@ class NoteEditorState extends State<NoteEditor> {
     _scheduleSave();
   }
 
+  // ------------------------------------------------------------------ croquis, audio, dictée
+  Future<SketchResult?> _openSketch(List<Map<String, dynamic>> strokes, double ratio, String? bg) =>
+      Navigator.of(context).push<SketchResult>(MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => SketchEditorScreen(strokes: strokes, ratio: ratio, background: bg),
+      ));
+
+  Future<void> editSketch(_EB eb) async {
+    if (_readOnly) return;
+    final b = eb.block;
+    final bg = b.sketchBackground == null ? null : repo.localPath(b.sketchBackground!);
+    final r = await _openSketch(b.strokes, b.ratio, bg);
+    if (r == null || !mounted) return;
+    _snapshot(force: true);
+    setState(() => b.strokes = r.strokes);
+    _scheduleSave();
+  }
+
+  /// Annoter l'image sélectionnée : un croquis par-dessus, juste après elle.
+  Future<void> annotateCurrent() async {
+    final eb = _current;
+    if (eb == null || eb.block.type != BlockType.image || eb.block.attachmentId == null || _readOnly) {
+      toast(context, 'Sélectionnez une image à annoter');
+      return;
+    }
+    final path = repo.localPath(eb.block.attachmentId!);
+    if (path == null) {
+      toast(context, 'Image pas encore reçue sur cet appareil');
+      return;
+    }
+    var ratio = 0.75;
+    try {
+      final img = await decodeImageFromList(await File(path).readAsBytes());
+      if (img.width > 0) ratio = img.height / img.width;
+      img.dispose();
+    } catch (_) {}
+    if (!mounted) return;
+    final r = await _openSketch(const [], ratio, path);
+    if (r == null || !mounted) return;
+    final i = _blocks.indexOf(eb);
+    _insertBlock(i + 1, Block(type: BlockType.sketch)
+      ..strokes = r.strokes
+      ..ratio = ratio
+      ..sketchBackground = eb.block.attachmentId);
+  }
+
+  Future<void> recordAudioBlock() async {
+    if (_readOnly || note == null) return;
+    final index = _insertIndex;
+    final rec = await recordAudio(context);
+    if (rec == null || !mounted) return;
+    try {
+      final bytes = await rec.file.readAsBytes();
+      final a = repo.addAttachment(note!.id, fileName: rec.file.uri.pathSegments.last, bytes: bytes);
+      _insertBlock(index, Block(type: BlockType.audio, attachmentId: a.id)..duration = rec.duration);
+      await rec.file.delete();
+    } catch (e) {
+      if (mounted) toast(context, 'Enregistrement non ajouté : $e');
+    }
+  }
+
+  /// Dictée : le texte reconnu est inséré au curseur (ou dans un nouveau paragraphe).
+  Future<void> dictateInto() async {
+    if (_readOnly) return;
+    final target = _current;
+    final sel = target?.controller.selection;
+    final text = await dictate(context);
+    if (text == null || text.isEmpty || !mounted) return;
+    if (target != null && _blocks.contains(target) && target.block.isTextual && target.block.type != BlockType.code) {
+      final cur = target.controller.text;
+      final at = (sel != null && sel.isValid) ? sel.end.clamp(0, cur.length) : cur.length;
+      final sep = at > 0 && !cur[at - 1].contains(RegExp(r'\s')) ? ' ' : '';
+      _snapshot(force: true);
+      target.controller.value = TextEditingValue(
+        text: cur.substring(0, at) + sep + text + cur.substring(at),
+        selection: TextSelection.collapsed(offset: at + sep.length + text.length),
+      );
+      target.focus.requestFocus();
+    } else {
+      _insertBlock(_insertIndex, Block(text: text));
+    }
+  }
+
   /// Case à cocher : suivi comme tâche (statut, échéance, priorité).
   Future<void> editTask([_EB? target]) async {
     final eb = target ?? _current;
@@ -895,6 +1018,7 @@ class NoteEditorState extends State<NoteEditor> {
       return const EmptyState(icon: Icons.delete_outline_rounded, title: 'Note supprimée');
     }
     final app = AppScope.of(context); // reconstruit l'éditeur quand les données changent
+    if (n.sealed) return LockedPageView(onBack: widget.onBack);
     final wide = MediaQuery.of(context).size.width >= 700;
     final tags = {for (final t in repo.tags()) t.id: t};
     final folder = repo.folders().where((f) => f.id == n.folderId).firstOrNull;
@@ -1145,6 +1269,44 @@ class NoteEditorState extends State<NoteEditor> {
         return wrap(_tableBlock(context, eb, i), padding: const EdgeInsets.symmetric(vertical: 8));
       case BlockType.toggle:
         return wrap(_toggleBlock(context, eb, i), padding: const EdgeInsets.symmetric(vertical: 2));
+      case BlockType.sketch:
+        final bg = b.sketchBackground == null ? null : repo.localPath(b.sketchBackground!);
+        return wrap(
+          GestureDetector(
+            key: ValueKey('sketch-${b.id}'),
+            onTap: () {
+              setState(() => _focused = i);
+              editSketch(eb);
+            },
+            onLongPress: () => setState(() => _focused = i),
+            child: Container(
+              decoration: selected
+                  ? BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: nn.mid, width: 1.5))
+                  : null,
+              child: SketchView(strokes: b.strokes, ratio: b.ratio, background: bg),
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+        );
+      case BlockType.audio:
+        final a = b.attachmentId == null ? null : repo.attachment(b.attachmentId!);
+        return wrap(
+          GestureDetector(
+            onTap: () => setState(() => _focused = i),
+            child: Container(
+              decoration: selected
+                  ? BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: nn.mid, width: 1.5))
+                  : null,
+              child: AudioBlockView(
+                key: ValueKey('audio-${b.id}'),
+                path: b.attachmentId == null ? null : repo.localPath(b.attachmentId!),
+                name: a?.fileName ?? 'Note audio',
+                duration: b.duration,
+              ),
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(vertical: 6),
+        );
     }
     if (!b.isTextual) {
       // Bloc d'une version future : affiché tel quel, jamais modifié ni supprimé en silence.
@@ -1655,7 +1817,12 @@ class _Header extends StatelessWidget {
                 const PopupMenuItem(value: 'subpage', child: Text('Nouvelle sous-page')),
                 const PopupMenuItem(value: 'movepage', child: Text('Déplacer dans une page…')),
                 const PopupMenuItem(value: 'tpl-apply', child: Text('Ajouter le contenu d\'un modèle…')),
-                const PopupMenuItem(value: 'tpl-save', child: Text('Enregistrer comme modèle')),
+                if (!note.isLocked) const PopupMenuItem(value: 'tpl-save', child: Text('Enregistrer comme modèle')),
+                PopupMenuItem(
+                  value: note.isLocked ? 'unlock-page' : 'lock-page',
+                  child: Text(note.isLocked ? 'Retirer le verrou' : 'Verrouiller la page…'),
+                ),
+                if (note.isLocked) const PopupMenuItem(value: 'lock-now', child: Text('Refermer les pages verrouillées')),
               ],
               const PopupMenuItem(value: 'icon', child: Text('Icône de la page…')),
               const PopupMenuDivider(),
@@ -1747,6 +1914,35 @@ class _Header extends StatelessWidget {
       case 'tpl-save':
         final t = repo.saveAsTemplate(note.id);
         if (context.mounted) toast(context, 'Modèle « ${t.title} » enregistré');
+        break;
+      case 'lock-page':
+        if (!context.mounted) break;
+        final go = await confirm(context,
+            title: 'Verrouiller cette page ?',
+            message: 'Son titre et son contenu seront chiffrés avec votre code, et son historique des versions sera effacé '
+                '(il est en clair). Les pièces jointes, étiquettes et propriétés ne sont pas chiffrées.\n\n'
+                'Si le code est oublié, la page ne pourra plus être ouverte.',
+            ok: 'Verrouiller');
+        if (!go || !context.mounted) break;
+        if (!await ensureVaultOpen(context, creating: true)) break;
+        editor.flush();
+        repo.lockPage(note.id);
+        if (context.mounted) toast(context, 'Page verrouillée');
+        break;
+      case 'unlock-page':
+        if (!context.mounted) break;
+        if (!await ensureVaultOpen(context)) break;
+        if (!context.mounted) break;
+        if (!await confirm(context,
+            title: 'Retirer le verrou ?', message: 'La page sera de nouveau enregistrée en clair sur vos appareils.', ok: 'Retirer')) {
+          break;
+        }
+        editor.flush();
+        repo.unlockPage(note.id);
+        if (context.mounted) toast(context, 'Verrou retiré');
+        break;
+      case 'lock-now':
+        if (context.mounted) AppScope.read(context).lockVault();
         break;
       case 'icon':
         if (!context.mounted) break;
@@ -1907,6 +2103,7 @@ class _Toolbar extends StatelessWidget {
       btn(Icons.code_rounded, 'Bloc de code', () => editor.applyBlockType(BlockType.code)),
       btn(Icons.table_chart_outlined, 'Tableau', editor.insertTable),
       btn(Icons.alternate_email_rounded, 'Lien vers une page (@)', editor.insertPageLink),
+      btn(Icons.mic_none_rounded, 'Dicter', editor.dictateInto),
     ];
     final secondary = <Widget>[
       btn(Icons.format_bold_rounded, 'Gras (Ctrl+B)', () => editor.wrapSelection('**')),
@@ -1944,6 +2141,8 @@ class _Toolbar extends StatelessWidget {
             editor.deleteCurrent();
           case 'task':
             editor.editTask();
+          case 'annotate':
+            editor.annotateCurrent();
           case 'undo':
             editor.undo();
           case 'redo':
@@ -1961,7 +2160,8 @@ class _Toolbar extends StatelessWidget {
           PopupMenuItem(value: 'div', child: Text('Séparateur')),
           PopupMenuDivider(),
         ],
-        const PopupMenuItem(value: 'task', child: Text('Suivre comme tâche…')),
+        const PopupMenuItem(value: 'task', child: Text('Suivre comme tâche / rappel…')),
+        const PopupMenuItem(value: 'annotate', child: Text('Annoter l\'image (croquis)')),
         const PopupMenuItem(value: 'up', child: Text('Monter le bloc')),
         const PopupMenuItem(value: 'down', child: Text('Descendre le bloc')),
         const PopupMenuItem(value: 'del', child: Text('Supprimer le bloc')),

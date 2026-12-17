@@ -143,6 +143,44 @@ void main() {
     tester.state<NoteEditorState>(find.byType(NoteEditor)).flush();
   });
 
+  testWidgets('page verrouillée fermée : titre et contenu masqués partout', (tester) async {
+    final s = _setup();
+    final n = s.repo.createNote(title: 'Codes alarme', blocks: [Block(text: 'portail 4521')]);
+    await tester.runAsync(() => s.repo.openVault('1234'));
+    s.repo.lockPage(n.id);
+    s.repo.closeVault();
+    s.app.selectedNoteId = n.id;
+    _size(tester, const Size(1440, 900));
+    await tester.pumpWidget(_wrap(s.app));
+    await tester.pumpAndSettle();
+    expect(find.text('Page verrouillée'), findsWidgets);
+    expect(find.textContaining('4521'), findsNothing);
+    expect(find.textContaining('Codes alarme'), findsNothing);
+    expect(find.byKey(const ValueKey('unlock-page')), findsOneWidget);
+  });
+
+  testWidgets('croquis : dessiner puis « Terminé » enregistre les traits', (tester) async {
+    final s = _setup();
+    final sk = Block(type: BlockType.sketch);
+    final n = s.repo.createNote(title: 'Schéma', blocks: [sk]);
+    s.app.selectedNoteId = n.id;
+    _size(tester, const Size(1440, 900));
+    await tester.pumpWidget(_wrap(s.app));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey('sketch-${sk.id}')));
+    await tester.pumpAndSettle();
+    final canvas = find.byKey(const ValueKey('sketch-canvas'));
+    expect(canvas, findsOneWidget);
+    await tester.drag(canvas, const Offset(200, 120));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sketch-done')));
+    await tester.pumpAndSettle();
+    tester.state<NoteEditorState>(find.byType(NoteEditor)).flush();
+    final saved = s.repo.note(n.id)!.blocks.single;
+    expect(saved.strokes, hasLength(1));
+    expect((saved.strokes.single['p'] as List).length, greaterThan(4));
+  });
+
   testWidgets('pages : sous-pages, fil d\'Ariane et rétroliens', (tester) async {
     final s = _setup();
     final parent = s.repo.createNote(title: 'Projet atelier');

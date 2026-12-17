@@ -277,6 +277,43 @@ Future<Uint8List> buildPdf(NotesRepository repo, List<Note> notes) async {
           widgets.add(pw.Text('Pièce jointe : ${ctx.attachmentName?.call(b.attachmentId ?? '') ?? 'fichier'}',
               style: const pw.TextStyle(color: mid)));
           break;
+        case BlockType.audio:
+          widgets.add(pw.Text('Note audio : ${ctx.attachmentName?.call(b.attachmentId ?? '') ?? 'enregistrement'}',
+              style: const pw.TextStyle(color: mid)));
+          break;
+        case BlockType.sketch:
+          final strokes = b.strokes;
+          final ratio = b.ratio;
+          const w = 480.0;
+          widgets.add(pw.Padding(
+            padding: const pw.EdgeInsets.symmetric(vertical: 6),
+            child: pw.Container(
+              decoration: pw.BoxDecoration(border: pw.Border.all(color: line), borderRadius: pw.BorderRadius.circular(8)),
+              child: pw.CustomPaint(
+                size: PdfPoint(w, w * ratio),
+                painter: (PdfGraphics g, PdfPoint size) {
+                  for (final st in strokes) {
+                    final pts = ((st['p'] as List?) ?? const []).map((e) => e is num ? e.toDouble() : 0.0).toList();
+                    if (pts.length < 2) continue;
+                    final color = st['c'] == 'red' ? red : (st['c'] == 'gray' ? mid : PdfColors.black);
+                    final lw = ((st['w'] as num?)?.toDouble() ?? 3) * size.x / 400;
+                    g
+                      ..setStrokeColor(color)
+                      ..setLineWidth(lw)
+                      ..setLineCap(PdfLineCap.round)
+                      ..setLineJoin(PdfLineJoin.round)
+                      ..moveTo(pts[0] * size.x, size.y - pts[1] * size.y);
+                    if (pts.length == 2) g.lineTo(pts[0] * size.x + 0.1, size.y - pts[1] * size.y);
+                    for (var i = 2; i + 1 < pts.length; i += 2) {
+                      g.lineTo(pts[i] * size.x, size.y - pts[i + 1] * size.y);
+                    }
+                    g.strokePath();
+                  }
+                },
+              ),
+            ),
+          ));
+          break;
         case BlockType.table:
           final rows = b.rows ?? const <List<String>>[];
           if (rows.isNotEmpty) {

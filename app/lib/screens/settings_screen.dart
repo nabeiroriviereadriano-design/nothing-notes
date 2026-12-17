@@ -80,6 +80,51 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
             ]),
+            const SectionLabel('Rappels et pages verrouillées'),
+            _Card(children: [
+              SwitchListTile(
+                key: const ValueKey('reminders-switch'),
+                value: app.remindersEnabled,
+                activeThumbColor: NColors.red,
+                onChanged: (v) => app.setRemindersEnabled(v),
+                title: const Text('Rappels des tâches sur cet appareil'),
+                subtitle: Text('Notification à l\'heure choisie, même application fermée.', style: TextStyle(color: nn.mid, fontSize: 12.5)),
+              ),
+              if (app.vaultOpen)
+                _Tile(Icons.lock_outline_rounded, 'Refermer les pages verrouillées', () {
+                  app.lockVault();
+                  toast(context, 'Pages verrouillées refermées');
+                }),
+              if (app.repo?.hasLockedPages ?? false) ...[
+                _Tile(Icons.password_rounded, 'Changer le code des pages verrouillées', () => _changeCode(context)),
+                FutureBuilder<bool>(
+                  future: app.biometricAvailable(),
+                  builder: (c, snap) => snap.data != true
+                      ? const SizedBox.shrink()
+                      : SwitchListTile(
+                          value: app.biometricUnlock,
+                          activeThumbColor: NColors.red,
+                          onChanged: (v) async {
+                            if (!v) {
+                              await app.setBiometricUnlock(false);
+                              return;
+                            }
+                            final code = await promptText(context, title: 'Votre code actuel', hint: 'Code', obscure: true);
+                            if (code == null || !context.mounted) return;
+                            try {
+                              await app.unlockVault(code);
+                              await app.setBiometricUnlock(true, code: code);
+                            } on LockError catch (e) {
+                              if (context.mounted) toast(context, e.message);
+                            }
+                          },
+                          title: const Text('Ouvrir avec l\'empreinte / le visage'),
+                          subtitle: Text('Le code est gardé dans le coffre sécurisé du système.',
+                              style: TextStyle(color: nn.mid, fontSize: 12.5)),
+                        ),
+                ),
+              ],
+            ]),
             const SectionLabel('Données'),
             _Card(children: [
               _Tile(Icons.restore_page_outlined, 'Sauvegardes et restauration',
@@ -153,6 +198,30 @@ class SettingsScreen extends StatelessWidget {
       if (path != null && context.mounted) toast(context, '${notes.length} notes exportées');
     } catch (e) {
       if (context.mounted) toast(context, 'Export impossible : $e');
+    }
+  }
+
+  Future<void> _changeCode(BuildContext context) async {
+    final app = AppScope.read(context);
+    final old = await promptText(context, title: 'Code actuel', hint: 'Code', obscure: true);
+    if (old == null || !context.mounted) return;
+    final fresh = await promptText(context, title: 'Nouveau code', hint: '4 caractères ou plus', obscure: true);
+    if (fresh == null || !context.mounted) return;
+    if (fresh.length < 4) {
+      toast(context, 'Au moins 4 caractères');
+      return;
+    }
+    final again = await promptText(context, title: 'Confirmer le nouveau code', hint: 'Nouveau code', obscure: true);
+    if (again == null || !context.mounted) return;
+    if (again != fresh) {
+      toast(context, 'Les deux codes ne correspondent pas');
+      return;
+    }
+    try {
+      final n = await app.changeLockCode(old, fresh);
+      if (context.mounted) toast(context, 'Code changé ($n page(s) rechiffrée(s)). Utilisez-le aussi sur vos autres appareils.');
+    } on LockError catch (e) {
+      if (context.mounted) toast(context, e.message);
     }
   }
 

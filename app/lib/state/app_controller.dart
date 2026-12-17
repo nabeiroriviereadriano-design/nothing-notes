@@ -4,10 +4,12 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:local_auth/local_auth.dart';
 import 'package:notes_core/notes_core.dart';
 import 'package:path/path.dart' as p;
 
 import '../services/platform_paths.dart';
+import '../services/reminders.dart';
 import '../services/share_bridge.dart';
 import '../services/update_checker.dart';
 
@@ -118,7 +120,10 @@ class AppController extends ChangeNotifier {
       store = s;
       repo = NotesRepository(store: s, filesDir: files);
       repo!.purgeExpiredTrash();
-      _storeSub = s.changes.listen((_) => _scheduleNotify());
+      _storeSub = s.changes.listen((_) {
+        _scheduleNotify();
+        _scheduleReminders();
+      });
       final n = LanNode(store: s, filesDir: files, keys: SecureKeyStore(), platform: _platformName);
       node = n;
       _statusSub = n.statusStream.listen((st) {
@@ -132,7 +137,13 @@ class AppController extends ChangeNotifier {
       }
       syncStatus = n.status;
       // Retour au premier plan (Android) : reconnexion immédiate.
-      _lifecycle = AppLifecycleListener(onResume: () => unawaited(syncNow()));
+      _lifecycle = AppLifecycleListener(
+        onResume: () => unawaited(syncNow()),
+        // Application en arrière-plan ou réduite : les pages verrouillées se referment.
+        onHide: () {
+          if (repo?.vault.isOpen ?? false) lockVault();
+        },
+      );
     } on MigrationAborted catch (e) {
       fatalError = 'La mise à jour de la base de notes a été arrêtée par sécurité.\n\n${e.message}\n\n'
           'Vos notes n\'ont pas été modifiées.';
@@ -147,6 +158,133 @@ class AppController extends ChangeNotifier {
       unawaited(ShareBridge.listen(importShared));
     }
     if (repo != null) unawaited(autoCheckUpdate());
+    if (repo != null) unawaited(_initReminders());
+  }
+
+  // ---------------------------------------------------------------- rappels
+  bool get remindersEnabled => settings.get<bool>('reminders') ?? true;
+
+  Future<void> setRemindersEnabled(bool v) async {
+    await settings.set('reminders', v);
+    if (v) await ReminderService.instance.requestPermission();
+    _scheduleReminders(immediate: true);
+    notifyListeners();
+  }
+
+  Timer? _reminderTimer;
+  bool _remindersStarted = false;
+
+  Future<void> _initReminders() async {
+    if (_remindersStarted) return;
+    _remindersStarted = true;
+    final r = ReminderService.instance;
+    await r.init();
+    r.opened.addListener(() {
+      final id = r.opened.value;
+      if (id != null) {
+        r.opened.value = null;
+        openPage(id);
+      }
+    });
+    final id = r.opened.value;
+    if (id != null) {
+      r.opened.value = null;
+      openPage(id);
+    }
+    _scheduleReminders(immediate: true);
+  }
+
+  void _scheduleReminders({bool immediate = false}) {
+    _reminderTimer?.cancel();
+    _reminderTimer = Timer(immediate ? Duration.zero : const Duration(seconds: 2), () {
+      final r = repo;
+      if (r != null && !(store?.isClosed ?? true)) {
+        unawaited(ReminderService.instance.resync(r, enabled: remindersEnabled));
+      }
+    });
+  }
+
+  /// Première fois qu'un rappel est réglé : demande l'autorisation (Android 13+).
+  Future<void> ensureReminderPermission() => ReminderService.instance.requestPermission();
+
+  // ---------------------------------------------------------------- pages verrouillées
+  static const _secure = FlutterSecureStorage();
+  final _auth = LocalAuthentication();
+
+  bool get vaultOpen => repo?.vault.isOpen ?? false;
+
+  /// Déverrouillage par empreinte / visage / Windows Hello activé sur cet appareil.
+  bool get biometricUnlock => settings.get<bool>('lock_biometric') ?? false;
+
+  Future<bool> biometricAvailable() async {
+    try {
+      return await _auth.isDeviceSupported() && await _auth.canCheckBiometrics;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Ouvre le coffre avec le code. Lève [LockError] si le code est faux.
+  Future<void> unlockVault(String code) async {
+    final r = repo!;
+    await r.openVault(code);
+    await r.refreshVault();
+    if (biometricUnlock) await _secure.write(key: 'nn_lock_code', value: code);
+    _scheduleReminders(immediate: true);
+    notifyListeners();
+  }
+
+  /// Ouvre le coffre par empreinte : renvoie false si annulé ou indisponible.
+  Future<bool> unlockWithBiometrics() async {
+    if (!biometricUnlock) return false;
+    try {
+      final ok = await _auth.authenticate(
+        localizedReason: 'Ouvrir les pages verrouillées',
+        options: const AuthenticationOptions(stickyAuth: true),
+      );
+      if (!ok) return false;
+      final code = await _secure.read(key: 'nn_lock_code');
+      if (code == null) return false;
+      await unlockVault(code);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> setBiometricUnlock(bool v, {String? code}) async {
+    await settings.set('lock_biometric', v);
+    if (!v) {
+      await _secure.delete(key: 'nn_lock_code');
+    } else if (code != null) {
+      await _secure.write(key: 'nn_lock_code', value: code);
+    }
+    notifyListeners();
+  }
+
+  /// Referme les pages verrouillées (après avoir tout enregistré).
+  void lockVault() {
+    final r = repo;
+    if (r == null || !r.vault.isOpen) return;
+    for (final f in [...beforeExit]) {
+      try {
+        f();
+      } catch (_) {}
+    }
+    r.closeVault();
+    notifyListeners();
+  }
+
+  Future<int> changeLockCode(String oldCode, String newCode) async {
+    for (final f in [...beforeExit]) {
+      try {
+        f();
+      } catch (_) {}
+    }
+    final n = await repo!.changeLockCode(oldCode, newCode);
+    if (biometricUnlock) await _secure.write(key: 'nn_lock_code', value: newCode);
+    notifyListeners();
+    return n;
   }
 
   // ---------------------------------------------------------------- mises à jour
