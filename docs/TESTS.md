@@ -99,7 +99,27 @@ En plus, hors CI (données privées, jamais publiées) : migration rejouée sur 
 jointes, 76 versions d'historique…), et relecture/réécriture des 34 lignes et
 360 blocs par les modèles 3.0 → identiques.
 
-**Total du noyau : 105 / 105.**
+## 5 bis. Version 3.3 — 8 tests
+
+[`v33_test.dart`](../packages/notes_core/test/v33_test.dart) :
+
+* **rappels** : enregistrés à la minute, champs inconnus de la tâche conservés ;
+* **croquis et notes audio** : traits, proportions, image de fond et durée
+  conservés ;
+* **pages verrouillées** :
+  * rien en clair dans la base, dans l'historique ni dans la recherche ;
+  * une modification est rechiffrée, et un réglage changé sur une page fermée ne
+    touche pas au contenu ;
+  * un mauvais code est refusé, et un autre appareil ouvre la page avec le même
+    code ;
+  * un texte écrit en clair par un appareil pas à jour est conservé ;
+  * retirer le verrou, dupliquer une page verrouillée et changer le code
+    fonctionnent ;
+  * une modification de la même page des deux côtés donne un conflit, sans rien
+    écraser ;
+* **PBKDF2-HMAC-SHA256** : conforme au vecteur de test de la RFC 7914.
+
+**Total du noyau : 114 / 114.**
 
 ## 6. Applications
 
@@ -114,6 +134,8 @@ jointes, 76 versions d'historique…), et relecture/réécriture des 34 lignes e
 | Base de données : tableau, valeur de statut affichée, nouvelle entrée ouverte avec ses propriétés | réussi |
 | Vue Tâches : tâches ouvertes par défaut, case non suivie absente, filtre « Terminées » | réussi |
 | Téléphone : bouton + → modèle « Réunion » → page créée avec sa structure | réussi |
+| Page verrouillée fermée : titre et contenu absents de l'écran, bouton « Déverrouiller » | réussi |
+| Croquis : toucher le cadre, dessiner, « Terminé » → traits enregistrés dans la page | réussi |
 | Mise à jour : comparaison des versions, choix de l'APK ou de l'installateur (jamais le .zip), refus d'un fichier hébergé hors des releases du dépôt, empreinte SHA-256 lue, nouveautés extraites | réussi |
 | **Windows, mise à jour réelle** (CI, sur l'installateur compilé) : application installée et ouverte → installateur silencieux `/RELAUNCH=1` lancé comme le fait l'application → ancienne instance fermée, fichiers remplacés, **application relancée**, base de notes conservée | réussi |
 | Android : la CI refuse de publier un APK sans la clé fixe, ou signé avec un autre certificat que celui enregistré dans le dépôt | vérifié à la publication |
@@ -135,6 +157,10 @@ jointes, 76 versions d'historique…), et relecture/réécriture des 34 lignes e
 * Le partage Android et l'installation d'une mise à jour sur Android (canal natif) : compilés, mais pas exécutés sur un téléphone.
 * Le glisser-déposer des blocs, à la souris comme au doigt.
 * L'affichage des emojis d'icône de page (dépend des polices du système).
+* Les notifications de rappel, l'empreinte / le visage / Windows Hello,
+  l'enregistrement audio et la dictée : compilés pour Android et Windows, mais
+  jamais lancés sur un vrai appareil (ils ont besoin du matériel et des
+  autorisations du système).
 
 À faire une fois après installation (5 minutes) : associer le téléphone et le
 PC, écrire une note sur le téléphone et la voir sur le PC, la modifier sur le

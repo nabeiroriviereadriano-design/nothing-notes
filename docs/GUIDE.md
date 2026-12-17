@@ -156,6 +156,63 @@ les nouveaux champs. La 3.0 refuse donc de se synchroniser avec lui et affiche
 « Mettez à jour Nothing Notes sur … ». La synchronisation reprend dès que les
 deux appareils ont la même version.
 
+## Rappels
+
+Sur une tâche suivie (appui long sur la case, ou bouton calendrier) :
+**Rappel → Me le rappeler…**, puis choisissez la date et l'heure. La
+notification arrive à l'heure prévue, même application fermée. Sur Android, elle
+peut avoir quelques minutes de retard quand le téléphone est en veille
+profonde. Touchez-la pour ouvrir la page.
+
+* Android demande, la première fois, l'autorisation d'afficher des notifications.
+* Chaque appareil affiche les rappels des tâches synchronisées. Pour ne les
+  recevoir que sur le téléphone, désactivez *Paramètres → Rappels des tâches sur
+  cet appareil* sur le PC.
+* Une tâche terminée ne sonne plus.
+
+## Pages verrouillées
+
+**⋮ → Verrouiller la page…** La première fois, vous choisissez un code d'au
+moins 4 caractères.
+
+* Le **titre et le contenu** sont chiffrés (AES-256-GCM, clé tirée de votre code
+  par PBKDF2). Les anciennes versions de la page, enregistrées en clair dans
+  l'historique, sont effacées.
+* Ne sont **pas** chiffrés : les pièces jointes (images, fichiers, audio), les
+  étiquettes, l'icône et les propriétés de base de données.
+* Pour l'ouvrir : **Déverrouiller**, puis le code, ou l'empreinte, le visage ou
+  Windows Hello si vous l'avez activé.
+* Les pages se referment toutes seules quand l'application passe en arrière-plan
+  ou est réduite. *Paramètres → Refermer les pages verrouillées* le fait tout de
+  suite.
+* Utilisez **le même code sur tous vos appareils** : la page reste chiffrée
+  pendant la synchronisation.
+* Changer le code : *Paramètres → Changer le code des pages verrouillées*.
+* **Code oublié = page perdue** : personne ne peut le retrouver, pas même le
+  développeur.
+* Une page verrouillée n'apparaît pas dans la recherche.
+
+## Croquis
+
+`/` → **Croquis** : un cadre de dessin à points. Touchez-le pour dessiner au
+doigt, à la souris ou au stylet. Vous avez trois couleurs (encre, rouge, gris),
+trois épaisseurs, une gomme, Annuler / Rétablir et Tout effacer. Terminez avec
+**Terminé**.
+
+* **Annoter une photo** : sélectionnez l'image, puis *⋯ → Annoter l'image*. Le
+  croquis s'ajoute sous la photo, dessiné par-dessus.
+* Les croquis sont exportés en PDF, en HTML et en Markdown (image SVG).
+
+## Notes audio et dictée
+
+* `/` → **Note audio** : touchez le micro rouge, parlez, puis ■. Le mémo est
+  ajouté à la page avec un lecteur. Il se synchronise comme une pièce jointe
+  (environ 0,5 Mo par minute).
+* **Dictée** : bouton micro de la barre d'outils (ou `/` → *Dictée*). Parlez : le
+  texte s'affiche en direct, puis **Insérer** le place au curseur. Sur Android,
+  la dictée utilise la reconnaissance vocale du téléphone. Sur Windows, si elle
+  n'est pas disponible, utilisez `Windows + H`.
+
 ## Mises à jour
 
 À partir de la 3.1, une nouvelle version est signalée au démarrage : touchez
