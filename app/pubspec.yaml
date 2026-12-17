@@ -28,6 +28,12 @@ dependencies:
   timezone: ^0.10.0
   url_launcher: ^6.3.0
 
+# Une dépendance récente bloque « archive » en 4.0.x, incompatible avec
+# « image » (utilisé par l'export PDF) : on impose des versions cohérentes.
+dependency_overrides:
+  archive: ^4.0.7
+  image: ^4.5.4
+
 dev_dependencies:
   flutter_launcher_icons: ^0.14.1
   flutter_lints: ^4.0.0

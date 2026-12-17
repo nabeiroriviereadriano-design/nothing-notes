@@ -3,7 +3,6 @@ import 'package:notes_core/notes_core.dart';
 
 import '../state/app_controller.dart';
 import '../theme.dart';
-import 'common.dart';
 
 /// Ouvre le coffre des pages verrouillées si besoin (empreinte, puis code).
 /// Renvoie true si le coffre est ouvert à la fin.

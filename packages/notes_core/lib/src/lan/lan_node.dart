@@ -11,6 +11,10 @@ import 'key_store.dart';
 import 'speke.dart';
 import 'sync_driver.dart';
 
+/// Port TCP de synchronisation et port UDP des annonces.
+const kDefaultSyncPort = 45893;
+const kDefaultDiscoveryPort = 45892;
+
 /// Version du protocole de synchronisation. 3 = Nothing Notes 3.3 (pages
 /// verrouillées, rappels, croquis, audio) ; 2 = 3.0–3.2. Les autres versions
 /// sont refusées pour qu'aucun appareil n'affiche ou ne modifie des champs
