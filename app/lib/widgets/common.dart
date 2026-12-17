@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:notes_core/notes_core.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../theme.dart';
 
@@ -334,4 +335,23 @@ class PageIcon extends StatelessWidget {
       color: color ?? context.nn.mid,
     );
   }
+}
+
+
+/// Ouvre une adresse web (ou mail, téléphone) dans l'application adaptée.
+/// Les autres schémas (fichiers locaux, scripts…) sont refusés par sécurité.
+Future<void> openExternalLink(BuildContext context, String link) async {
+  var url = link.trim();
+  if (url.toLowerCase().startsWith('www.')) url = 'https://$url';
+  final uri = Uri.tryParse(url);
+  const allowed = {'http', 'https', 'mailto', 'tel'};
+  if (uri == null || !allowed.contains(uri.scheme.toLowerCase())) {
+    toast(context, 'Lien non pris en charge : $link');
+    return;
+  }
+  var ok = false;
+  try {
+    ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {}
+  if (!ok && context.mounted) toast(context, 'Impossible d\'ouvrir $url');
 }

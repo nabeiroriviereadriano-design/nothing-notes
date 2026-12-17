@@ -54,7 +54,10 @@ Chaque note est maintenant une **page**, qui peut contenir des **sous-pages**.
 
 * Tapez **`@`** (après un espace ou en début de ligne), puis choisissez la page.
   Le bouton **@** de la barre d'outils fait la même chose.
-* Pour suivre un lien, placez le curseur dessus et touchez **Ouvrir la page**.
+* **Ouvrir un lien** (vers une page ou un site) : touchez-le. Sur PC,
+  `Ctrl+clic` ; un clic simple place le curseur pour modifier le texte. Les
+  adresses écrites telles quelles (`https://…`, `www.…`) sont reconnues
+  automatiquement.
 * En bas de chaque page, la section **Mentionnée dans** liste les pages qui la
   citent (rétroliens).
 * La recherche globale porte sur les titres, le contenu, les étiquettes, les

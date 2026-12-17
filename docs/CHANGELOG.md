@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 3.2.0
+
+- **Liens cliquables.** Au doigt, toucher un lien l'ouvre : adresse web dans le
+  navigateur, lien vers une page dans l'application. Si vous êtes déjà en train
+  de modifier ce bloc, le toucher place seulement le curseur, et le bouton
+  « Ouvrir le lien » reste dans la barre d'outils. À la souris, `Ctrl+clic`
+  ouvre le lien (`⌘+clic` sur Mac).
+- Les adresses écrites telles quelles (`https://…`, `www.…`) sont reconnues comme
+  des liens : soulignées en rouge et ouvrables, sans syntaxe particulière.
+- Bases de données : les propriétés « Lien » ont un bouton pour ouvrir l'adresse.
+- Par sécurité, seuls les liens web, mail et téléphone s'ouvrent.
+
 ## 3.1.0
 
 - **Mises à jour depuis l'application.** Nothing Notes signale une nouvelle version

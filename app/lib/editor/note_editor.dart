@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:notes_core/notes_core.dart';
@@ -1233,10 +1234,11 @@ class NoteEditorState extends State<NoteEditor> {
         break;
     }
 
-    final field = TextField(
+    final field = _linkable(eb.controller, eb.focus, TextField(
       controller: eb.controller,
       focusNode: eb.focus,
       readOnly: _readOnly,
+      onTap: () => _onFieldTap(eb.controller, eb.focus),
       maxLines: null,
       keyboardType: TextInputType.multiline,
       style: style,
@@ -1251,7 +1253,7 @@ class NoteEditorState extends State<NoteEditor> {
         hintStyle: style.copyWith(color: nn.mid.withValues(alpha: 0.6), decoration: TextDecoration.none),
         contentPadding: const EdgeInsets.symmetric(vertical: 2),
       ),
-    );
+    ));
 
     if (b.type == BlockType.code) {
       return wrap(
@@ -1311,6 +1313,49 @@ class NoteEditorState extends State<NoteEditor> {
     );
   }
 
+  // ------------------------------------------------------------------ liens
+  // Au doigt : toucher un lien l'ouvre (sauf si on est déjà en train de
+  // modifier ce bloc : le bouton « Ouvrir » de la barre d'outils reste là).
+  // À la souris : Ctrl+clic (ou ⌘+clic) ouvre le lien ; un clic simple place
+  // le curseur pour modifier.
+  bool _tapWasEditing = false;
+  bool _tapWithModifier = false;
+  bool _tapByMouse = false;
+
+  Widget _linkable(InlineController c, FocusNode f, Widget field) => Listener(
+        onPointerDown: (e) {
+          _tapWasEditing = f.hasFocus;
+          _tapByMouse = e.kind == PointerDeviceKind.mouse;
+          _tapWithModifier = HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
+        },
+        child: field,
+      );
+
+  void _onFieldTap(InlineController c, FocusNode f) {
+    final link = c.linkAtCursor();
+    if (link == null) return;
+    final open = _tapByMouse ? _tapWithModifier : (!_tapWasEditing || _readOnly);
+    if (!open) return;
+    if (!_tapByMouse) f.unfocus(); // pas de clavier qui s'ouvre pour rien
+    openLink(link);
+  }
+
+  /// Ouvre un lien : page de l'application, ou adresse dans le navigateur.
+  Future<void> openLink(String link) async {
+    if (link.startsWith(kPageLinkPrefix)) {
+      final id = link.substring(kPageLinkPrefix.length);
+      final app = AppScope.read(context);
+      if (app.repo?.note(id) == null) {
+        toast(context, 'Cette page n\'existe plus');
+        return;
+      }
+      flush();
+      app.openPage(id);
+      return;
+    }
+    await openExternalLink(context, link);
+  }
+
   Widget _toggleBlock(BuildContext context, _EB eb, int i) {
     final nn = context.nn;
     final b = eb.block;
@@ -1346,14 +1391,15 @@ class NoteEditorState extends State<NoteEditor> {
           ),
         ),
         Expanded(
-          child: TextField(
+          child: _linkable(eb.controller, eb.focus, TextField(
             controller: eb.controller,
             focusNode: eb.focus,
             readOnly: _readOnly,
+            onTap: () => _onFieldTap(eb.controller, eb.focus),
             maxLines: null,
             style: base.copyWith(fontWeight: FontWeight.w500),
             decoration: deco('Bloc repliable', _focused == i && b.text.isEmpty),
-          ),
+          )),
         ),
       ]),
       if (open)
@@ -1362,15 +1408,16 @@ class NoteEditorState extends State<NoteEditor> {
           child: Container(
             padding: const EdgeInsets.only(left: 12),
             decoration: BoxDecoration(border: Border(left: BorderSide(color: nn.line, width: 2))),
-            child: TextField(
+            child: _linkable(eb.body!, eb.bodyFocus!, TextField(
               controller: eb.body,
               focusNode: eb.bodyFocus,
               readOnly: _readOnly,
+              onTap: () => _onFieldTap(eb.body!, eb.bodyFocus!),
               maxLines: null,
               keyboardType: TextInputType.multiline,
               style: base,
               decoration: deco('Contenu masqué quand le bloc est replié', _focused == i && b.body.isEmpty),
-            ),
+            )),
           ),
         ),
     ]);
@@ -1954,8 +2001,8 @@ class _Toolbar extends StatelessWidget {
                           )
                         : ActionChip(
                             avatar: const Icon(Icons.open_in_new_rounded, size: 15, color: NColors.red),
-                            label: const Text('Ouvrir le lien'),
-                            onPressed: () => launchUrl(Uri.parse(link!), mode: LaunchMode.externalApplication),
+                            label: Text(wide ? 'Ouvrir le lien (Ctrl+clic)' : 'Ouvrir le lien'),
+                            onPressed: () => openExternalLink(context, link!),
                           ),
                   ),
               ]),

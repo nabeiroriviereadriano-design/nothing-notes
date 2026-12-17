@@ -132,6 +132,24 @@ class PropValue extends StatelessWidget {
       return Text(d == null ? '' : dayLabel(d), style: const TextStyle(fontSize: 13));
     }
     final s = displayValue(prop, value);
+    if (prop.type == PropType.url && s.trim().isNotEmpty) {
+      // Lien : le texte + un bouton qui l'ouvre directement.
+      return Row(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(
+          child: Text(s,
+              maxLines: dense ? 1 : 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, color: redText(context), decoration: TextDecoration.underline, decorationColor: NColors.red)),
+        ),
+        const SizedBox(width: 4),
+        InkResponse(
+          key: ValueKey('open-url-${prop.id}'),
+          radius: 16,
+          onTap: () => openExternalLink(context, s.trim()),
+          child: Tooltip(message: 'Ouvrir le lien', child: Icon(Icons.open_in_new_rounded, size: 16, color: redText(context))),
+        ),
+      ]);
+    }
     return Text(s,
         maxLines: dense ? 1 : 3,
         overflow: TextOverflow.ellipsis,

@@ -114,6 +114,35 @@ void main() {
     expect(find.text('Projet de jeu'), findsNothing);
   });
 
+  testWidgets('toucher un lien vers une page l\'ouvre ; en cours de modification, il ne fait que placer le curseur', (tester) async {
+    final s = _setup();
+    final cible = s.repo.createNote(title: 'Cible');
+    final src = s.repo.createNote(title: 'Source', blocks: [Block(text: pageLink('Aller à la cible', cible.id))]);
+    s.app.selectedNoteId = src.id;
+    _size(tester, const Size(400, 860));
+    await tester.pumpWidget(_wrap(s.app));
+    await tester.pumpAndSettle();
+    final linkField = find.descendant(of: find.byType(NoteEditor), matching: find.byType(TextField)).at(1);
+
+    // Bloc pas en cours de modification : le toucher ouvre la page.
+    await tester.tap(linkField);
+    await tester.pumpAndSettle();
+    expect(s.app.selectedNoteId, cible.id);
+
+    // Retour, puis modification du bloc : un toucher place seulement le curseur.
+    s.app.select(src.id);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextField, 'Source'));
+    await tester.pump();
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byType(NoteEditor), matching: find.byType(TextField)).at(1));
+    await tester.pumpAndSettle();
+    expect(s.app.selectedNoteId, src.id);
+    expect(find.text('Ouvrir la page'), findsOneWidget, reason: 'le bouton de la barre d\'outils reste disponible');
+    tester.state<NoteEditorState>(find.byType(NoteEditor)).flush();
+  });
+
   testWidgets('pages : sous-pages, fil d\'Ariane et rétroliens', (tester) async {
     final s = _setup();
     final parent = s.repo.createNote(title: 'Projet atelier');
