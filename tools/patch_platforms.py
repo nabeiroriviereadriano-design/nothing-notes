@@ -136,5 +136,18 @@ def rc(s):
 
 edit("windows/runner/Runner.rc", rc)
 edit("windows/CMakeLists.txt", lambda s: re.sub(r'set\(BINARY_NAME "[^"]*"\)', 'set(BINARY_NAME "NothingNotes")', s))
+
+
+# flutter_local_notifications_windows utilise <experimental/coroutine>, que le
+# dernier Visual Studio refuse sans cette définition (sans effet sur le code).
+def cmake_coroutines(s):
+    flag = "add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)"
+    if flag in s:
+        return s
+    return re.sub(r"(project\([^)]*\)\n)",
+                  lambda m: m.group(1) + "\n# Nothing Notes : voir tools/patch_platforms.py\n" + flag + "\n", s, count=1)
+
+
+edit("windows/CMakeLists.txt", cmake_coroutines)
 print("ok")
 sys.exit(0)

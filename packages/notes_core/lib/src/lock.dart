@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as c;
 import 'package:cryptography/cryptography.dart';
+import 'package:cryptography/dart.dart';
 
 /// Chiffrement des pages verrouillées.
 ///
@@ -47,7 +48,7 @@ Future<List<int>> deriveLockKey(String code, List<int> salt, int iterations) {
   return Isolate.run(() => pbkdf2Sha256(pw, s, iterations));
 }
 
-final _aes = DartAesGcm.with256bits();
+final _aes = DartAesGcm(secretKeyLength: 32);
 final _rand = Random.secure();
 
 List<int> randomBytes(int n) => List<int>.generate(n, (_) => _rand.nextInt(256));
